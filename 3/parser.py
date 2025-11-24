@@ -109,21 +109,29 @@ class Parser:
             self.report_error(f'ожидался блок Окончание (начинается с переменной), но найден {error_val}', tok.start, tok.end)
             raise Exception("Fatal Error")
         
-        if self.peek() and self.peek().type == 'IDENTIFIER':
+        # Сначала проверяем наличие KEYWORD_END
+        end_token = self.peek()
+        if end_token and end_token.type == 'KEYWORD_END':
+            self.consume('KEYWORD_END')
+            if self.peek():
+                tok = self.peek()
+                self.report_error(f'После слова "End" присутствуют символы, найден "{tok.value}"', tok.start, tok.end)
+                raise Exception("Fatal Error")
+            return
+        
+        # Если нет KEYWORD_END, проверяем, не является ли следующий токен началом нового блока Okonch
+        if self.peek() and self.peek().type == 'IDENTIFIER' and self.peek(1) and self.peek(1).type == 'PUNCTUATION_EQUALS':
             tok = self.peek()
             self.report_error("блок Окончание может быть только один раз", tok.start, tok.end)
             raise Exception("Fatal Error")
-
-        end_token = self.peek()
-        if not end_token or end_token.type != 'KEYWORD_END':
-            last_token = self.tokens[-1]
-            start = end_token.start if end_token else last_token.end
-            end = end_token.end if end_token else start + 1
-            msg = f'Язык должен заканчиваться словом "End", найден "{end_token.value}"' if end_token else 'Язык должен заканчиваться словом "End"'
-            self.report_error(msg, start, end)
-            raise Exception("Fatal Error")
         
-        self.consume('KEYWORD_END')
+        # Если следующий токен не KEYWORD_END и не начало нового блока Okonch, выдаем ошибку о том, что должен быть End
+        last_token = self.tokens[-1] if self.tokens else None
+        start = end_token.start if end_token else (last_token.end if last_token else 0)
+        end = end_token.end if end_token else start + 1
+        msg = f'Язык должен заканчиваться словом "End", найден "{end_token.value}"' if end_token else 'Язык должен заканчиваться словом "End"'
+        self.report_error(msg, start, end)
+        raise Exception("Fatal Error")
 
         if self.peek():
             tok = self.peek()
@@ -300,13 +308,25 @@ class Parser:
         value = self.parse_Right_part(depth=0)
         self.symbol_table[var_token.value] = value
 
-    def check_missing_operator(self, last_token):
+    def check_missing_operator(self, last_token, depth=0):
         """Проверяет наличие оператора после значения."""
         next_tok = self.peek()
 
         # ИЗМЕНЕНИЕ: Если следующий токен - это начало нового присваивания (перем =),
         # то это не ошибка отсутствия оператора.
         if next_tok and next_tok.type == 'IDENTIFIER' and self.peek(1) and self.peek(1).type == 'PUNCTUATION_EQUALS':
+            return
+
+        # ИЗМЕНЕНИЕ: Если следующий токен - это KEYWORD_END, то это не ошибка отсутствия оператора.
+        # Это означает, что выражение завершено и ожидается "End".
+        if next_tok and next_tok.type == 'KEYWORD_END':
+            return
+
+        # ИЗМЕНЕНИЕ: Если мы на верхнем уровне (depth == 0) и следующий токен - это IDENTIFIER,
+        # то это может означать, что выражение завершено и следующий токен - это начало нового блока
+        # или просто другое слово (например, не "End"). В этом случае не выдаем ошибку об отсутствии оператора,
+        # потому что парсер должен вернуться в parse_Lang и проверить наличие "End".
+        if depth == 0 and next_tok and next_tok.type == 'IDENTIFIER':
             return
 
         if next_tok and next_tok.type in ('IDENTIFIER', 'NUMBER', 'PUNCTUATION_LBRACKET'):
@@ -324,10 +344,14 @@ class Parser:
             
             if not self.peek() or self.peek().type in ('OPERATOR_PLUS', 'OPERATOR_MINUS', 'OPERATOR_MULTIPLY', 'OPERATOR_DIVIDE', 'OPERATOR_POWER', 'KEYWORD_END', 'PUNCTUATION_RBRACKET'):
                 next_tok = self.peek()
-                if not next_tok or next_tok.type in ('KEYWORD_END', 'PUNCTUATION_RBRACKET'):
-                    self.report_error(f'После арифметического оператора "{op_token.value}" нет вещественного числа.', op_token.start, op_token.end)
+                if not next_tok:
+                    self.report_error(f'После арифметической операции "{op_token.value}" не может быть конец файла.', op_token.start, op_token.end)
+                elif next_tok.type == 'KEYWORD_END':
+                    self.report_error(f'После арифметической операции "{op_token.value}" не может быть "{next_tok.value}".', op_token.start, op_token.end)
+                elif next_tok.type == 'PUNCTUATION_RBRACKET':
+                    self.report_error(f'После арифметической операции "{op_token.value}" не может быть "{next_tok.value}".', op_token.start, op_token.end)
                 else:
-                    self.report_error(f'Не могут следовать два оператора подряд ("{op_token.value}" и "{next_tok.value}").', op_token.start, next_tok.end)
+                    self.report_error(f'Не могут следовать две операции подряд ("{op_token.value}" и "{next_tok.value}").', op_token.start, next_tok.end)
                 raise Exception("Parsing Error")
 
             right = self.parse_Blok1(depth)
@@ -349,10 +373,14 @@ class Parser:
 
             if not self.peek() or self.peek().type in ('OPERATOR_PLUS', 'OPERATOR_MINUS', 'OPERATOR_MULTIPLY', 'OPERATOR_DIVIDE', 'OPERATOR_POWER', 'KEYWORD_END', 'PUNCTUATION_RBRACKET'):
                 next_tok = self.peek()
-                if not next_tok or next_tok.type in ('KEYWORD_END', 'PUNCTUATION_RBRACKET'):
-                    self.report_error(f'После арифметического оператора "{op_token.value}" нет вещественного числа.', op_token.start, op_token.end)
+                if not next_tok:
+                    self.report_error(f'После арифметической операции "{op_token.value}" не может быть конец файла.', op_token.start, op_token.end)
+                elif next_tok.type == 'KEYWORD_END':
+                    self.report_error(f'После арифметической операции "{op_token.value}" не может быть "{next_tok.value}".', op_token.start, op_token.end)
+                elif next_tok.type == 'PUNCTUATION_RBRACKET':
+                    self.report_error(f'После арифметической операции "{op_token.value}" не может быть "{next_tok.value}".', op_token.start, op_token.end)
                 else:
-                    self.report_error(f'Не могут следовать два оператора подряд ("{op_token.value}" и "{next_tok.value}").', op_token.start, next_tok.end)
+                    self.report_error(f'Не могут следовать две операции подряд ("{op_token.value}" и "{next_tok.value}").', op_token.start, next_tok.end)
                 raise Exception("Parsing Error")
 
             right = self.parse_Blok2(depth)
@@ -367,21 +395,25 @@ class Parser:
 
     def parse_Blok2(self, depth):
         result = self.parse_Blok3(depth)
-        self.check_missing_operator(self.tokens[self.current_token_index - 1])
+        self.check_missing_operator(self.tokens[self.current_token_index - 1], depth)
 
         while self.peek() and self.peek().type == 'OPERATOR_POWER':
             op_token = self.consume('OPERATOR_POWER')
             
             if not self.peek() or self.peek().type in ('OPERATOR_PLUS', 'OPERATOR_MINUS', 'OPERATOR_MULTIPLY', 'OPERATOR_DIVIDE', 'OPERATOR_POWER', 'KEYWORD_END', 'PUNCTUATION_RBRACKET'):
                 next_tok = self.peek()
-                if not next_tok or next_tok.type in ('KEYWORD_END', 'PUNCTUATION_RBRACKET'):
-                    self.report_error(f'После арифметического оператора "{op_token.value}" нет вещественного числа.', op_token.start, op_token.end)
+                if not next_tok:
+                    self.report_error(f'После арифметической операции "{op_token.value}" не может быть конец файла.', op_token.start, op_token.end)
+                elif next_tok.type == 'KEYWORD_END':
+                    self.report_error(f'После арифметической операции "{op_token.value}" не может быть "{next_tok.value}".', op_token.start, op_token.end)
+                elif next_tok.type == 'PUNCTUATION_RBRACKET':
+                    self.report_error(f'После арифметической операции "{op_token.value}" не может быть "{next_tok.value}".', op_token.start, op_token.end)
                 else:
-                    self.report_error(f'Не могут следовать два оператора подряд ("{op_token.value}" и "{next_tok.value}").', op_token.start, next_tok.end)
+                    self.report_error(f'Не могут следовать две операции подряд ("{op_token.value}" и "{next_tok.value}").', op_token.start, next_tok.end)
                 raise Exception("Parsing Error")
 
             right = self.parse_Blok3(depth)
-            self.check_missing_operator(self.tokens[self.current_token_index - 1])
+            self.check_missing_operator(self.tokens[self.current_token_index - 1], depth)
             result **= right
         return result
 

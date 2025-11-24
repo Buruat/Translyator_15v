@@ -7,3 +7,5 @@
 9
 task15.jpg
 3/_pycache_/
+*.pyc
+*.pyo
