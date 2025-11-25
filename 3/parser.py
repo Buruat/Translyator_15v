@@ -141,27 +141,43 @@ class Parser:
 
     def parse_Mnozh(self):
         array_token = self.consume('KEYWORD_ARRAY')
-        if not self.peek() or self.peek().type not in ('NUMBER', 'PUNCTUATION_DOT', 'PUNCTUATION_COMMA'):
+        
+        if not self.peek():
             pos = array_token.end
             self.report_error('после "Array" должно следовать хотя бы одно число', pos, pos + 1)
             raise Exception("Empty Array block")
 
-        while self.peek() and self.peek().type not in ('KEYWORD_ARRAY', 'KEYWORD_END', 'IDENTIFIER'):
+        while self.peek():
+            token = self.peek()
+            
+            # 1. Если встретили ключевое слова Array - это начало нового массива, текущий закончен.
+            if token.type == 'KEYWORD_ARRAY':
+                break
+            
+            # 2. Если встретили End - это конец программы, текущий массив закончен.
+            if token.type == 'KEYWORD_END':
+                break
+                
+            # 3. Самое важное: Если встретили Идентификатор (буквы), проверяем контекст.
+            # Блок Множ заканчивается ТОЛЬКО если начинается блок Окончание.
+            # Блок Окончание по BNF обязан выглядеть как: Переменная "=" ...
+            if token.type == 'IDENTIFIER':
+                next_token = self.peek(1)
+                # Если после идентификатора идет "=", значит это действительно начало Окончания.
+                # Прерываем цикл массива.
+                if next_token and next_token.type == 'PUNCTUATION_EQUALS':
+                    break
+            
             self.parse_Mnozh_num()
 
     def parse_Mnozh_num(self):
         start_tok = self.peek()
-        
-        if start_tok.type == 'PUNCTUATION_COMMA':
-            self.report_error('Комплексное число не может начинаться с запятой', start_tok.start, start_tok.end)
-            raise Exception("Invalid complex number start")
 
-        if start_tok.type == 'PUNCTUATION_DOT':
-            self.report_error('Неверный формат вещественного числа, перед "." ожидалось цел', start_tok.start, start_tok.end)
-            raise Exception("Invalid real number start")
+        error_msg = ('Неизвестное слово или символ. Блок Множ состоит из слова "Array" '
+                     'и подблока "Число"')
 
         if start_tok.type != 'NUMBER':
-            self.report_error(f"В блоке 'Array' ожидалось число, но найдено '{start_tok.value}'", start_tok.start, start_tok.end)
+            self.report_error(error_msg, start_tok.start, start_tok.end)
             raise Exception("Unexpected token in Array block")
 
         int_part = self.consume('NUMBER')
@@ -176,6 +192,7 @@ class Parser:
         if next_tok and next_tok.type == 'PUNCTUATION_DOT':
             self.parse_Mnozh_vesch(int_part)
         elif next_tok and next_tok.type == 'PUNCTUATION_COMMA':
+
             self.report_error('Комплексное число должно начинаться с вещественного числа', int_part.start, next_tok.end)
             raise Exception("Invalid complex number format")
 
@@ -183,9 +200,7 @@ class Parser:
         dot_token = self.consume('PUNCTUATION_DOT')
         
         frac_part_candidate = self.peek()
-        
-        # Проверяем, что дробная часть (если есть) не только существует и является числом,
-        # но и СЛЕДУЕТ НЕПОСРЕДСТВЕННО за точкой, без пробелов.
+
         if not frac_part_candidate or frac_part_candidate.type != 'NUMBER' or frac_part_candidate.start != dot_token.end:
             self.report_error('Вещественное число не может заканчиваться точкой. Ожидалась цифра после "."', int_part.start, dot_token.end)
             raise Exception("Incomplete real number")
@@ -197,7 +212,6 @@ class Parser:
             self.report_error(f'Неверный формат числа "{frac_part.value}" (цифры от 0 до 7)', frac_part.start, frac_part.end)
             raise Exception("Invalid octal number")
         
-        # Проверяем на комплексную часть, также с учетом смежности
         comma_candidate = self.peek()
         if comma_candidate and comma_candidate.type == 'PUNCTUATION_COMMA' and comma_candidate.start == frac_part.end:
             self.parse_Mnozh_kompl(int_part, frac_part)
@@ -208,8 +222,7 @@ class Parser:
         imag_int_tok = self.peek(0)
         imag_dot_tok = self.peek(1)
         imag_frac_tok = self.peek(2)
-        
-        # Теперь проверяем не только тип токенов, но и их смежность (отсутствие пробелов)
+
         is_valid_and_contiguous = (
             imag_int_tok and imag_int_tok.type == 'NUMBER' and imag_int_tok.start == comma_token.end and
             imag_dot_tok and imag_dot_tok.type == 'PUNCTUATION_DOT' and imag_dot_tok.start == imag_int_tok.end and
